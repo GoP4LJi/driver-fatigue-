@@ -615,3 +615,20 @@ flowchart LR
 Inside `DriverMonitoringApp.run()` (`main.py`), each frame flows strictly in order:
 `VideoCamera.read_frame()` -> `FaceDetector.detect_landmarks()` (unmirrored) -> `FeatureExtractor.extract_features()` -> `HybridDecisionEngine.decide()` -> `AlertManager.trigger_alert(current_state)` -> `Visualizer` overlays (`draw_landmarks`, `mirror_frame`, `draw_state_banner`, `draw_telemetry`, `draw_audio_status`).
 
+---
+
+## 11. Phase 6 Architecture: Streamlit Operator Dashboard (`dashboard/app.py`)
+
+Phase 6 exposes a browser-based operator console (`streamlit run dashboard/app.py`) built strictly on top of the Phases 1–5 pipeline modules (`VideoCamera`, `FaceDetector`, `FeatureExtractor`, `TemporalRuleEngine`, `HybridDecisionEngine`, `StatePredictor`, `AlertManager`, `Visualizer`, and `config/settings.py`).
+
+### 11.1 Single-Camera Session Ownership
+- `DashboardPipeline` is instantiated once and persisted in `st.session_state["pipeline"]`.
+- `DashboardPipeline.start()` opens at most one `VideoCamera` instance and reuses it across Streamlit reruns whenever camera index/resolution remain unchanged; switching devices or clicking **Stop** unconditionally calls `VideoCamera.release()`, `FaceDetector.close()`, and `AlertManager.close()`.
+- Desktop (`python main.py`) and web (`streamlit run dashboard/app.py`) entry points share the exact same underlying pipeline classes and must not be launched simultaneously against the same hardware camera index.
+
+### 11.2 Frame Flow & Invalid/Missing Face Contract
+1. **Unmirrored Inference**: `VideoCamera.read_frame()` -> `FaceDetector.detect_landmarks(frame)` -> `FeatureExtractor.extract_features(...)` -> `HybridDecisionEngine.decide(features)` -> `AlertManager.trigger_alert(state)`.
+2. **Mirrored UI Preview**: `Visualizer.draw_landmarks()` and `Visualizer.draw_head_pose_axes()` annotate an unmirrored copy, which is then horizontally flipped via `VideoCamera.mirror_frame()` and converted to RGB strictly for `st.image()`.
+3. **Strict Unknown / Unavailable Guard (`evaluate_frame_result` & `sanitize_metrics_for_display`)**: Whenever `features` is `None`, `features.face_detected` is `False`, or `features.valid` is `False`, the UI badge immediately displays `Unknown / Unavailable`, all numerical metrics reset to `--`, and rolling chart series append `NaN` so stale physiological values are never displayed as current.
+
+

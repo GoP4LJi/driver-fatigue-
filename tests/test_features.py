@@ -8,8 +8,11 @@ and NumPy matrix serializations for machine learning ingestion.
 from dataclasses import dataclass
 from typing import List
 import unittest
+from unittest.mock import MagicMock
 import numpy as np
 
+import detection.head_pose as hp_module
+from detection.head_pose import HeadPoseResult
 from features.feature_extraction import DriverFeatures, FeatureExtractor
 
 
@@ -116,6 +119,7 @@ class TestFeatures(unittest.TestCase):
         self.assertEqual(arr.shape, (3,))
         np.testing.assert_allclose(arr, [0.15, 0.28, 0.5])
 
+    @unittest.skipIf(hp_module.cv2 is None, "OpenCV (cv2) is required for solvePnP head pose estimation.")
     def test_extract_features_valid_face(self) -> None:
         """Verify FeatureExtractor combines eye, mouth, and pose metrics into DriverFeatures."""
         landmarks = create_full_mock_face_landmarks((480, 640))
@@ -130,6 +134,24 @@ class TestFeatures(unittest.TestCase):
         self.assertGreater(features.average_ear, 0.15)
         self.assertGreater(features.mar, 0.05)
         self.assertEqual(features.ear, features.average_ear)
+
+    def test_extract_features_valid_face_mocked_pose(self) -> None:
+        """Verify FeatureExtractor aggregates EAR, MAR, and pose metrics cleanly even without cv2."""
+        mock_pose = MagicMock()
+        mock_pose.estimate_head_pose.return_value = HeadPoseResult(
+            pitch=2.5, yaw=-1.5, roll=0.5, valid=True
+        )
+        extractor = FeatureExtractor(head_pose_estimator=mock_pose)
+        landmarks = create_full_mock_face_landmarks((480, 640))
+        features = extractor.extract_features(landmarks, (480, 640), timestamp=12345.0)
+
+        self.assertTrue(features.face_detected)
+        self.assertTrue(features.valid)
+        self.assertGreater(features.average_ear, 0.15)
+        self.assertGreater(features.mar, 0.05)
+        self.assertAlmostEqual(features.pitch, 2.5)
+        self.assertAlmostEqual(features.yaw, -1.5)
+        self.assertAlmostEqual(features.roll, 0.5)
 
     def test_extract_features_missing_face(self) -> None:
         """Verify extractor handles missing face (None input) safely without exceptions."""
