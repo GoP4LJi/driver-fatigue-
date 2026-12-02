@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import joblib
 import numpy as np
+import pandas as pd
 
 # Ensure project root is accessible
 project_root = Path(__file__).resolve().parent.parent
@@ -108,23 +109,23 @@ class StatePredictor:
             return DriverState.ALERT, fallback_probs
 
         try:
-            # Build ordered feature DataFrame matching training schema
-            import pandas as pd
-            feature_df = pd.DataFrame(
-                [features.to_array(self.feature_columns)],
-                columns=self.feature_columns,
-            )
+            # Build ordered feature input matching training schema
+            feature_row = features.to_array(self.feature_columns)
+            if hasattr(self._model, "feature_names_in_"):
+                model_input = pd.DataFrame([feature_row], columns=self.feature_columns)
+            else:
+                model_input = feature_row.reshape(1, -1)
 
             # Predict probabilities if supported, else one-hot pseudo-probabilities
             if hasattr(self._model, "predict_proba"):
-                probs = self._model.predict_proba(feature_df)[0]
+                probs = self._model.predict_proba(model_input)[0]
                 prob_dict = {
                     cls_name: float(probs[i])
                     for i, cls_name in enumerate(self._classes)
                     if i < len(probs)
                 }
             else:
-                raw_pred = str(self._model.predict(feature_vector)[0])
+                raw_pred = str(self._model.predict(model_input)[0])
                 prob_dict = {cls_name: 0.0 for cls_name in self._classes}
                 prob_dict[raw_pred] = 1.0
 

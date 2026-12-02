@@ -183,8 +183,16 @@ The project is structured for execution across 7 distinct phases:
   - **Cooldown & State Transition Control**: Monotonic cooldown timer (`cooldown_seconds = 3.0s`) prevents repetitive frame-by-frame audio spam; returning to `ALERT` immediately silences active warning channels (`stop_all()`).
   - **Mute Controls & HUD Badge**: Keyboard shortcut `m` / `M` toggles audio mute/unmute live; HUD displays `AUDIO: ON`, `AUDIO: MUTED`, or `AUDIO: UNAVAILABLE` via `Visualizer.draw_audio_status()`.
   - **Graceful Degradation**: Handles missing `pygame`, missing audio hardware, corrupt/missing `.wav` files (without silent substitution), and playback errors safely without crashing the video pipeline.
-- [ ] **Phase 6: Interactive Streamlit Dashboard** (`dashboard/app.py`)
-- [ ] **Phase 7: End-to-End Testing, Latency Optimization & Final Release** (`tests/`, `main.py`)
+- [x] **Phase 6: Interactive Streamlit Dashboard** (`dashboard/app.py`) — *Completed*
+  - **Single-Pipeline Camera Ownership**: `DashboardPipeline` stored in `st.session_state` owns a single `VideoCamera` stream with clean Start/Stop lifecycle and resource release (never competes with `main.py`).
+  - **Unmirrored Inference / Mirrored Preview**: Runs `FaceDetector` and `FeatureExtractor` strictly on original unmirrored sensor frames and horizontally mirrors annotated frames exclusively for live display.
+  - **Strict Invalid / Missing Face Handling**: Immediately displays `Unknown / Unavailable` and clears all EAR/MAR/Head-Pose/Confidence indicators whenever `face_detected` or `DriverFeatures.valid` is `False` (never displays stale feature values).
+  - **Real-Time Telemetry & Session Analytics**: Live color-coded state badge (`Alert`, `Drowsy`, `Distracted`, `Unknown / Unavailable`), confidence & risk score, rolling EAR/MAR/Head-Pose time-series charts, session duration, episode counters, and timestamped alert log table.
+  - **Operator Sidebar**: Camera controls, audio mute/volume/cooldown toggles wired to `AlertManager`, live threshold sliders initialized from `config/settings.py`, and ML model metadata with graceful Rule-Only Fallback notice.
+- [x] **Phase 7: End-to-End Testing, Latency Optimization & Final Release** (`tests/test_e2e_pipeline.py`, `scripts/benchmark_pipeline.py`, `main.py`) — *Completed*
+  - **End-to-End Integration Suite**: `tests/test_e2e_pipeline.py` tests full-pipeline flow (`VideoCamera` → `FaceDetector` → `FeatureExtractor` → `HybridDecisionEngine` → `AlertManager` → `Visualizer` / `DashboardPipeline`) across Rule-Only Fallback and ML-enabled Hybrid modes, plus clean teardown and recovery from face loss, empty/failed frames, corrupt models, and unavailable audio.
+  - **Benchmarking & Validation Utility**: `scripts/benchmark_pipeline.py` (and `python main.py --benchmark`) profiles per-stage latency (ms), sustained FPS, false-alarm rate, missed-detection rate, and state transition stability against `config/settings.py` thresholds.
+  - **Inference Bugfix & Portability**: Fixed `StatePredictor.predict()` non-proba fallback (`models/predict.py`) and removed unnecessary DataFrame allocations when estimators use array inputs; added `@unittest.skipIf` guards for native-`cv2`-only tests so the full test suite exits cleanly across headless environments.
 
 ---
 
@@ -276,28 +284,30 @@ curl -o models/saved_models/face_landmarker.task \
   https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
 ```
 
-### 8.2 Automated Unit Test Suite
-Execute the automated unit and integration test suite (**115 total tests** across Phases 1–5; see [docs/phase5_testing.md](docs/phase5_testing.md) for full environment-specific verification logs):
+### 8.2 Automated Unit & End-to-End Test Suite
+Execute the automated unit and integration test suite (**135 total tests** across Phases 1–7):
 ```bash
-python -m unittest discover -s tests -v
+python -m unittest discover tests -v
 ```
 
-**Test file breakdown (Phase 1–5):**
+**Test file breakdown (Phase 1–7):**
 | Test File | Tests | Coverage |
 |---|---|---|
 | `test_video_capture.py` | 11 | Camera init, FPS, screenshot, context manager, error handling |
-| `test_face_detection.py` | 19 | MediaPipe landmark extraction, coordinate projection, monotonic timestamps *(requires `cv2`, `mediapipe`)* |
+| `test_face_detection.py` | 19 | MediaPipe landmark extraction, coordinate projection, monotonic timestamps *(2 drawing tests require `cv2`)* |
 | `test_eye_detection.py` | 8 | EAR formula, bilateral averaging, edge cases, epsilon guard |
 | `test_mouth_detection.py` | 7 | MAR formula, 4-pt/6-pt geometry, edge cases, yawn helper |
-| `test_head_pose.py` | 9 | solvePnP pipeline, angle conventions, camera matrix, failure modes *(requires `cv2`)* |
-| `test_features.py` | 7 | FeatureExtractor aggregation, to_dict, to_array *(1 test requires `cv2`)* |
+| `test_head_pose.py` | 9 | solvePnP pipeline, angle conventions, camera matrix, failure modes *(3 pose geometry tests require `cv2`)* |
+| `test_features.py` | 8 | FeatureExtractor aggregation, to_dict, to_array *(1 real-solvePnP test requires `cv2`)* |
 | `test_classifier.py` | 3 | DriverState enum targets, counter init/reset, decision logic execution |
 | `test_threshold_rules.py` | 10 | Heuristic thresholds, EAR/MAR/Pose temporal counters, recovery smoothing, missing face |
 | `test_hybrid_classifier.py` | 8 | Rule-ML fusion, safety override precedence, rule fallback, sliding-window smoothing |
 | `test_model_training.py` | 8 | Synthetic generator, dataset loading, ModelTrainer (RF/SVM/GB), metrics, artifact saving |
 | `test_prediction.py` | 6 | StatePredictor loading, offline fallback, inference on DriverFeatures, missing face |
 | `test_audio_alert.py` | 19 | AlertManager lifecycle, cooldown, mute/unmute, missing deps/WAVs, WAV validity, `main.py` integration |
-| **Total** | **115** | **19/19 Phase 5 tests passing; 102/115 passing without `cv2`/`mediapipe`** |
+| `test_dashboard.py` | 13 | State rendering, `Unknown / Unavailable` fallback, stale-metric clearing, single-camera lifecycle, session counters, error handling |
+| `test_e2e_pipeline.py` | 6 | End-to-end rule-fallback & ML-hybrid pipeline, resource cleanup, failure recovery, benchmark validation |
+| **Total** | **135** | **135 / 135 passing in `.venv` (Python 3.11.9 with `cv2`, `mediapipe`, `pygame`); 129 passed, 6 skipped when `cv2` is absent** |
 
 ### 8.3 Machine Learning Model Training & Evaluation
 To train a classifier on feature records using scikit-learn:
@@ -360,6 +370,43 @@ python models/train_model.py --model-type svm
   - *`AUDIO: UNAVAILABLE` on startup*: Install `pygame>=2.5.0` in the project virtual environment (Python 3.11 recommended).
   - *Missing `.wav` warning in logs*: Verify `SOUND_DROWSY_PATH` and `SOUND_DISTRACTED_PATH` point to valid PCM `.wav` files; missing files are skipped rather than substituted.
 
+### 8.6 Phase 6 Interactive Streamlit Operator Dashboard
+Launch the web dashboard from the repository root:
+```bash
+streamlit run dashboard/app.py
+```
+
+> [!WARNING]
+> **Single-Camera Ownership Rule**:
+> Both `python main.py` and `streamlit run dashboard/app.py` open the physical webcam via `VideoCamera`. **Do not run both processes concurrently on the same camera index**, as hardware drivers lock the capture device to a single process. Stop `main.py` before clicking **Start** in the Streamlit sidebar (or assign a separate `--camera` / Camera Index if two cameras are attached).
+
+- **Sidebar Configuration Options**:
+  - **Operator Controls**: Start / Stop monitoring stream, capture mirrored preview snapshots to `screenshots/`, and clear session statistics.
+  - **Camera & Preview**: Hardware camera index, resolution (`640x480`, `1280x720`, `800x600`), optional 468-pt face mesh overlay, and 3D head pose axis overlay.
+  - **Audio Alert Controls**: Live mute/unmute toggle, master volume slider (`0.0–1.0`), and cooldown slider (`0.5–15.0s`) wired directly to `AlertManager`.
+  - **Active Detection Thresholds**: Real-time calibration sliders initialized from `config/settings.py` (`ear_threshold`, `ear_consec_frames`, `mar_threshold`, `mar_consec_frames`, `head_pitch_threshold`, `head_yaw_threshold`, `head_roll_threshold`, `distraction_consec_frames`, and hybrid `ml_weight`).
+  - **Model Metadata & Fallback Notice**: Displays loaded `.joblib` model filename, estimator type, and version/timestamp. If `models/saved_models/` has no trained classifier yet, the UI displays a Rule-Only Fallback notice and continues safely with `TemporalRuleEngine`.
+- **Invalid / Missing Face Safety**:
+  - Whenever `face_detected` is `False` or `DriverFeatures.valid` is `False`, the status card immediately displays **`Unknown / Unavailable`** and clears EAR, MAR, Head Pose, Confidence, and Risk Score indicators (`--` / `NaN` in charts) so stale metrics are never shown as current.
+
+### 8.7 Phase 7 Benchmarking & Threshold Validation
+Profile end-to-end FPS, stage-by-stage latency (capture, landmark detection, feature extraction, classification, rendering), and threshold stability:
+```bash
+# Standalone benchmarking & threshold validation (auto-selects webcam or synthetic fallback)
+python scripts/benchmark_pipeline.py --frames 300 --with-ml
+
+# Or run directly via main.py CLI flag
+python main.py --benchmark --benchmark-frames 300
+
+# Benchmark against a recorded video file
+python scripts/benchmark_pipeline.py --mode video --video path/to/video.mp4 --with-ml
+```
+
+**Observed Hardware Benchmark (`.venv` Python 3.11.9, 640×480 webcam 0, `face_landmarker.task`, ML Fusion enabled across 60 frames):**
+- **Sustained FPS**: `26.29 FPS` (`total` mean `38.040 ms`, median `31.530 ms`)
+- **Stage Means**: `capture` `16.946 ms` · `landmark` `10.003 ms` · `feature` `0.606 ms` · `classify` `7.981 ms` · `render` `2.504 ms`
+- **Synthetic Edge-Case Threshold Validation**: `0.00%` False-Alarm Rate (`0/208`), `0.00%` Missed-Detection Rate (`0/48`), `0` spurious flickers
+
 ---
 
 ## 9. Architectural Integrity & Verification Checklist
@@ -372,9 +419,13 @@ python models/train_model.py --model-type svm
 - [x] Graceful degradation to pure rule engine when ML model is missing or offline.
 - [x] Graceful degradation to visual-only HUD alerts when `pygame`, audio hardware, or `.wav` assets are unavailable.
 - [x] Unmirrored camera sensor frame preserved for inference; preview horizontally mirrored for natural driver ergonomics.
-- [x] 19/19 Phase 5 audio unit & integration tests passing (with mocked hardware/audio); 102/115 total suite tests passing in the current Python 3.14 environment lacking `cv2`/`mediapipe`.
+- [x] Phase 6 Streamlit operator dashboard (`dashboard/app.py`) enforces single-camera ownership via `st.session_state`, strict `Unknown / Unavailable` fallback on invalid/missing faces, and zero logic duplication.
+- [x] Phase 7 end-to-end integration tests (`tests/test_e2e_pipeline.py`) and benchmarking utility (`scripts/benchmark_pipeline.py`, `python main.py --benchmark`) verified.
+- [x] Full suite `.\.venv\Scripts\python.exe -m unittest discover tests -v` exits cleanly with **135 / 135 tests passing (0 skipped, 0 failures, 0 errors)**, `pip check` clean, `main.py --no-gui` + live webcam benchmark (`26.29 FPS`) verified, and `streamlit run dashboard/app.py` health-checked (`200 ok`).
 
-### External Asset Requirements:
-- Real labeled data: Populate `dataset/driver_features.csv` with genuine driver recordings (for Phase 6/7 ML refinement).
+### External Asset & Limitations Notes:
+- `models/saved_models/face_landmarker.task` is present (`3.76 MB`).
+- Real labeled data: `dataset/driver_features.csv` currently contains only the schema header and `models/saved_models/` has no real-data `.joblib` classifier yet (system operates in deterministic Rule-Only Fallback until genuine labeled human driver recordings are used for training).
+- Note: Prototype driver-monitoring aid, not a certified automotive safety system; direct mobile-phone object detection is not implemented.
 
 # driver-fatigue-

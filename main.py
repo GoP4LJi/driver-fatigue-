@@ -403,7 +403,43 @@ def main() -> None:
         action="store_true",
         help="Run in headless console mode without opening GUI window (ideal for tests/diagnostics)",
     )
+    parser.add_argument(
+        "--benchmark",
+        action="store_true",
+        help="Run end-to-end latency, FPS, and threshold validation benchmark and exit",
+    )
+    parser.add_argument(
+        "--benchmark-frames",
+        type=int,
+        default=300,
+        help="Number of frames to profile in --benchmark mode (default: 300)",
+    )
+    parser.add_argument(
+        "--benchmark-mode",
+        choices=["auto", "webcam", "video", "synthetic"],
+        default="auto",
+        help="Input mode for --benchmark (default: auto)",
+    )
     args = parser.parse_args()
+
+    if args.benchmark:
+        from scripts.benchmark_pipeline import (
+            format_benchmark_report,
+            run_latency_benchmark,
+            run_threshold_validation,
+        )
+
+        use_ml = args.model_path.exists()
+        latency = run_latency_benchmark(
+            num_frames=max(1, args.benchmark_frames),
+            mode=args.benchmark_mode,
+            camera_index=args.camera,
+            with_ml=use_ml,
+            draw_mesh=args.draw_mesh,
+        )
+        validation = run_threshold_validation(with_ml=use_ml)
+        print(format_benchmark_report(latency, validation))
+        return
 
     app = DriverMonitoringApp(
         camera_index=args.camera,

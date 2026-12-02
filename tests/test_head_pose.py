@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 import numpy as np
 
+import detection.head_pose as hp_module
 from detection.head_pose import HeadPoseEstimator, HeadPoseResult
 
 
@@ -76,6 +77,7 @@ class TestHeadPoseEstimation(unittest.TestCase):
         self.estimator = HeadPoseEstimator()
         self.frame_shape = (480, 640)
 
+    @unittest.skipIf(hp_module.cv2 is None, "OpenCV (cv2) is not installed.")
     def test_estimate_head_pose_neutral_face(self) -> None:
         """Verify neutral face looking straight at camera produces near-zero angles."""
         landmarks = create_mock_head_landmarks("neutral", self.frame_shape)
@@ -96,6 +98,7 @@ class TestHeadPoseEstimation(unittest.TestCase):
         self.assertEqual(yaw, result.yaw)
         self.assertEqual(roll, result.roll)
 
+    @unittest.skipIf(hp_module.cv2 is None, "OpenCV (cv2) is not installed.")
     def test_estimate_head_pose_nod_down(self) -> None:
         """Verify nodding down generates positive pitch deviation."""
         landmarks = create_mock_head_landmarks("nod_down", self.frame_shape)
@@ -104,6 +107,7 @@ class TestHeadPoseEstimation(unittest.TestCase):
         self.assertTrue(result.valid)
         self.assertGreater(result.pitch, 5.0)
 
+    @unittest.skipIf(hp_module.cv2 is None, "OpenCV (cv2) is not installed.")
     def test_estimate_head_pose_turn_right(self) -> None:
         """Verify turning right generates positive yaw deviation."""
         landmarks = create_mock_head_landmarks("turn_right", self.frame_shape)
@@ -114,7 +118,10 @@ class TestHeadPoseEstimation(unittest.TestCase):
 
     def test_solvepnp_failure_handled_gracefully(self) -> None:
         """Verify solver failure returns valid=False without throwing unhandled exceptions."""
-        with patch("detection.head_pose.cv2.solvePnP", return_value=(False, None, None)):
+        mock_cv2 = MagicMock()
+        mock_cv2.SOLVEPNP_ITERATIVE = 0
+        mock_cv2.solvePnP.return_value = (False, None, None)
+        with patch.object(hp_module, "cv2", mock_cv2):
             landmarks = create_mock_head_landmarks("neutral", self.frame_shape)
             result = self.estimator.estimate_head_pose(landmarks, self.frame_shape)
 
@@ -125,7 +132,10 @@ class TestHeadPoseEstimation(unittest.TestCase):
 
     def test_solvepnp_exception_handled_gracefully(self) -> None:
         """Verify internal OpenCV exception returns valid=False."""
-        with patch("detection.head_pose.cv2.solvePnP", side_effect=RuntimeError("OpenCV error")):
+        mock_cv2 = MagicMock()
+        mock_cv2.SOLVEPNP_ITERATIVE = 0
+        mock_cv2.solvePnP.side_effect = RuntimeError("OpenCV error")
+        with patch.object(hp_module, "cv2", mock_cv2):
             landmarks = create_mock_head_landmarks("neutral", self.frame_shape)
             result = self.estimator.estimate_head_pose(landmarks, self.frame_shape)
 

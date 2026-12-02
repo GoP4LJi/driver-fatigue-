@@ -14,7 +14,9 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 
 from config.settings import LandmarkIndices, settings
+import detection.face_detection as fd_module
 from detection.face_detection import FaceDetectionResult, FaceDetector
+import visualization.draw_utils as draw_module
 from visualization.draw_utils import Visualizer
 
 
@@ -71,8 +73,9 @@ class TestFaceDetectorInitialization(unittest.TestCase):
         """Verify initialize() raises FileNotFoundError if model file does not exist."""
         nonexistent = Path("/path/to/nonexistent/face_landmarker.task")
         detector = FaceDetector(model_path=nonexistent)
-        with self.assertRaises(FileNotFoundError):
-            detector.initialize()
+        with patch.object(fd_module, "mp", MagicMock()), patch.object(fd_module, "vision", MagicMock()):
+            with self.assertRaises(FileNotFoundError):
+                detector.initialize()
 
     @patch("detection.face_detection.mp", None)
     def test_missing_mediapipe_module_raises_error(self) -> None:
@@ -115,17 +118,19 @@ class TestFaceDetectorInference(unittest.TestCase):
         self.detector._landmarker = mock_landmarker
 
         frame = np.zeros((480, 640, 3), dtype=np.uint8)
+        mock_mp = MagicMock() if fd_module.mp is None else fd_module.mp
 
-        # First call with timestamp 1000
-        res1 = self.detector.detect_landmarks(frame, timestamp_ms=1000)
-        self.assertEqual(res1.timestamp_ms, 1000)
+        with patch.object(fd_module, "mp", mock_mp):
+            # First call with timestamp 1000
+            res1 = self.detector.detect_landmarks(frame, timestamp_ms=1000)
+            self.assertEqual(res1.timestamp_ms, 1000)
 
-        # Second call with same or earlier timestamp (e.g. 1000 or 999)
-        res2 = self.detector.detect_landmarks(frame, timestamp_ms=1000)
-        self.assertGreater(res2.timestamp_ms, 1000)
+            # Second call with same or earlier timestamp (e.g. 1000 or 999)
+            res2 = self.detector.detect_landmarks(frame, timestamp_ms=1000)
+            self.assertGreater(res2.timestamp_ms, 1000)
 
-        res3 = self.detector.detect_landmarks(frame, timestamp_ms=500)
-        self.assertGreater(res3.timestamp_ms, res2.timestamp_ms)
+            res3 = self.detector.detect_landmarks(frame, timestamp_ms=500)
+            self.assertGreater(res3.timestamp_ms, res2.timestamp_ms)
 
     def test_detect_landmarks_face_detected(self) -> None:
         """Verify FaceDetectionResult structure when face landmarks are detected."""
@@ -137,7 +142,9 @@ class TestFaceDetectorInference(unittest.TestCase):
         self.detector._landmarker = mock_landmarker
 
         frame = np.zeros((480, 640, 3), dtype=np.uint8)
-        result = self.detector.detect_landmarks(frame, timestamp_ms=100)
+        mock_mp = MagicMock() if fd_module.mp is None else fd_module.mp
+        with patch.object(fd_module, "mp", mock_mp):
+            result = self.detector.detect_landmarks(frame, timestamp_ms=100)
 
         self.assertTrue(result.has_face)
         self.assertEqual(result.num_landmarks, 478)
@@ -153,7 +160,9 @@ class TestFaceDetectorInference(unittest.TestCase):
         self.detector._landmarker = mock_landmarker
 
         frame = np.zeros((480, 640, 3), dtype=np.uint8)
-        result = self.detector.detect_landmarks(frame, timestamp_ms=150)
+        mock_mp = MagicMock() if fd_module.mp is None else fd_module.mp
+        with patch.object(fd_module, "mp", mock_mp):
+            result = self.detector.detect_landmarks(frame, timestamp_ms=150)
 
         self.assertFalse(result.has_face)
         self.assertIsNone(result.landmarks)
@@ -253,15 +262,20 @@ class TestFaceDetectorLifecycle(unittest.TestCase):
         detector.close()
 
     @patch("pathlib.Path.exists", return_value=True)
-    @patch("detection.face_detection.vision.FaceLandmarker.create_from_options")
-    def test_context_manager_lifecycle(self, mock_create: MagicMock, mock_exists: MagicMock) -> None:
+    def test_context_manager_lifecycle(self, mock_exists: MagicMock) -> None:
         """Verify context manager handles initialization and release automatically."""
         mock_instance = MagicMock()
-        mock_create.return_value = mock_instance
+        mock_vision = MagicMock()
+        mock_vision.FaceLandmarker.create_from_options.return_value = mock_instance
 
-        detector = FaceDetector()
-        with detector as det:
-            self.assertIsNotNone(det._landmarker)
+        with (
+            patch.object(fd_module, "mp", MagicMock()),
+            patch.object(fd_module, "python", MagicMock()),
+            patch.object(fd_module, "vision", mock_vision),
+        ):
+            detector = FaceDetector()
+            with detector as det:
+                self.assertIsNotNone(det._landmarker)
 
         mock_instance.close.assert_called_once()
         self.assertIsNone(detector._landmarker)
@@ -274,6 +288,7 @@ class TestVisualizerLandmarks(unittest.TestCase):
         self.visualizer = Visualizer()
         self.test_frame = np.zeros((480, 640, 3), dtype=np.uint8)
 
+    @unittest.skipIf(draw_module.cv2 is None, "OpenCV (cv2) is not installed.")
     def test_draw_landmarks_with_mock_landmarks(self) -> None:
         """Verify draw_landmarks renders points and contours without throwing."""
         landmarks = create_mock_landmarks(478)
@@ -298,6 +313,7 @@ class TestVisualizerLandmarks(unittest.TestCase):
         result = self.visualizer.draw_landmarks(frame_copy, None)
         self.assertTrue(np.array_equal(frame_copy, result))
 
+    @unittest.skipIf(draw_module.cv2 is None, "OpenCV (cv2) is not installed.")
     def test_draw_face_not_detected_banner(self) -> None:
         """Verify face not detected warning banner renders on frame."""
         frame_copy = self.test_frame.copy()
