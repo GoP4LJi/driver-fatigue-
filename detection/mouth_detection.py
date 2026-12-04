@@ -153,8 +153,16 @@ class MouthDetector:
             p_right = [landmark_list[self.right_idx].x * w, landmark_list[self.right_idx].y * h]
 
             pts = np.array([p_top, p_bottom, p_left, p_right], dtype=np.float64)
+            if np.isnan(pts).any() or np.isinf(pts).any():
+                return MouthDetectionResult(mar=0.0, valid=False)
+
+            horizontal_width = float(np.linalg.norm(pts[2] - pts[3]))
+            if horizontal_width < self.EPSILON:
+                return MouthDetectionResult(mar=0.0, valid=False)
+
             mar = self.calculate_mar(pts)
-            valid = mar > 0.0
+            # A tightly closed mouth has MAR == 0.0 and is completely valid
+            valid = bool(np.isfinite(mar) and mar >= 0.0)
 
             return MouthDetectionResult(mar=mar, valid=valid)
         except (IndexError, AttributeError, TypeError):

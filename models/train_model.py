@@ -63,59 +63,58 @@ def generate_synthetic_testing_data(
     records: List[Dict[str, Any]] = []
     base_ts = 1700000000.0
 
-    # 1. ALERT Class: High EAR, low MAR, centered head pose
+    # 1. ALERT Class: Open eyes, closed/talking mouth, centered head pose
     for i in range(samples_per_class):
         records.append({
             "timestamp": base_ts + i * 0.033,
-            "ear": float(rng.uniform(0.26, 0.38)),
-            "mar": float(rng.uniform(0.08, 0.40)),
-            "pitch": float(rng.normal(0.0, 4.0)),
-            "yaw": float(rng.normal(0.0, 5.0)),
-            "roll": float(rng.normal(0.0, 3.0)),
+            "ear": float(rng.uniform(0.22, 0.38)),
+            "mar": float(rng.uniform(0.05, 0.42)),
+            "pitch": float(np.clip(rng.normal(0.0, 5.0), -18.0, 18.0)),
+            "yaw": float(np.clip(rng.normal(0.0, 7.0), -22.0, 22.0)),
+            "roll": float(np.clip(rng.normal(0.0, 5.0), -18.0, 18.0)),
             "state": DriverState.ALERT.value,
         })
 
-    # 2. DROWSY Class: Low EAR (closed eyes) or high MAR (yawning), head tilting downward
+    # 2. DROWSY Class: Low EAR (closed eyes) or high MAR (yawning), optional forward nod
     for i in range(samples_per_class):
         # 60% eyes closed, 40% yawning
         if rng.random() < 0.60:
-            ear_val = float(rng.uniform(0.10, 0.23))
-            mar_val = float(rng.uniform(0.10, 0.45))
+            ear_val = float(rng.uniform(0.08, 0.195))
+            mar_val = float(rng.uniform(0.05, 0.45))
         else:
-            ear_val = float(rng.uniform(0.20, 0.32))
+            ear_val = float(rng.uniform(0.18, 0.32))
             mar_val = float(rng.uniform(0.62, 0.95))
 
         records.append({
             "timestamp": base_ts + (samples_per_class + i) * 0.033,
             "ear": ear_val,
             "mar": mar_val,
-            "pitch": float(rng.normal(18.0, 6.0)),  # Nodding forward
-            "yaw": float(rng.normal(0.0, 6.0)),
-            "roll": float(rng.normal(2.0, 5.0)),
+            "pitch": float(np.clip(rng.normal(12.0, 7.0), -10.0, 25.0)),
+            "yaw": float(np.clip(rng.normal(0.0, 6.0), -18.0, 18.0)),
+            "roll": float(np.clip(rng.normal(0.0, 5.0), -15.0, 15.0)),
             "state": DriverState.DROWSY.value,
         })
 
-    # 3. DISTRACTED Class: Off-center yaw (turning) or high pitch (looking up/down)
+    # 3. DISTRACTED Class: Off-center yaw (turning), extreme pitch, or sustained roll
     for i in range(samples_per_class):
-        # Turning left or right, or looking down at phone
         distraction_type = rng.choice(["yaw", "pitch_down", "roll"])
         if distraction_type == "yaw":
-            yaw_val = float(rng.choice([-1.0, 1.0]) * rng.uniform(22.0, 45.0))
+            yaw_val = float(rng.choice([-1.0, 1.0]) * rng.uniform(26.0, 48.0))
             pitch_val = float(rng.normal(0.0, 5.0))
             roll_val = float(rng.normal(0.0, 5.0))
         elif distraction_type == "pitch_down":
             yaw_val = float(rng.normal(0.0, 6.0))
-            pitch_val = float(rng.uniform(25.0, 40.0))  # Looking down
+            pitch_val = float(rng.choice([-1.0, 1.0]) * rng.uniform(22.0, 42.0))
             roll_val = float(rng.normal(0.0, 5.0))
         else:
             yaw_val = float(rng.normal(0.0, 6.0))
             pitch_val = float(rng.normal(0.0, 5.0))
-            roll_val = float(rng.choice([-1.0, 1.0]) * rng.uniform(22.0, 35.0))
+            roll_val = float(rng.choice([-1.0, 1.0]) * rng.uniform(23.0, 38.0))
 
         records.append({
             "timestamp": base_ts + (2 * samples_per_class + i) * 0.033,
-            "ear": float(rng.uniform(0.24, 0.35)),
-            "mar": float(rng.uniform(0.10, 0.45)),
+            "ear": float(rng.uniform(0.22, 0.36)),
+            "mar": float(rng.uniform(0.05, 0.42)),
             "pitch": pitch_val,
             "yaw": yaw_val,
             "roll": roll_val,

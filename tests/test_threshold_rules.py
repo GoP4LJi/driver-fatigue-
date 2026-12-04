@@ -224,6 +224,23 @@ class TestThresholdRules(unittest.TestCase):
         state2, meta2 = self.engine.update(invalid_f)
         self.assertIsInstance(state2, DriverState)
 
+    def test_default_thresholds_keep_alert_glasses_driver_alert(self) -> None:
+        """Verify default TemporalRuleEngine keeps an alert driver (EAR=0.24, MAR=0.0) ALERT."""
+        default_engine = TemporalRuleEngine()
+        alert_glasses = DriverFeatures(
+            average_ear=0.24,
+            mar=0.0,
+            pitch=-1.2,
+            yaw=-4.4,
+            roll=-4.2,
+            face_detected=True,
+            valid=True,
+        )
+        for _ in range(30):
+            state, meta = default_engine.update(alert_glasses)
+        self.assertEqual(state, DriverState.ALERT)
+        self.assertGreater(meta["confidence"], 0.75)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -13,7 +13,12 @@ import numpy as np
 
 import detection.head_pose as hp_module
 from detection.head_pose import HeadPoseResult
-from features.feature_extraction import DriverFeatures, FeatureExtractor
+from features.feature_extraction import (
+    BaselineCalibrator,
+    DriverFeatures,
+    FeatureExtractor,
+    FeatureSmoother,
+)
 
 
 @dataclass
@@ -181,6 +186,57 @@ class TestFeatures(unittest.TestCase):
 
         f2 = DriverFeatures(ear=0.22)
         self.assertEqual(f2.average_ear, 0.22)
+
+    def test_feature_smoother_ema_and_reset_on_face_loss(self) -> None:
+        """Verify FeatureSmoother dampens jitter and resets when face tracking is lost."""
+        smoother = FeatureSmoother(alpha_ear_mar=0.5, alpha_pose=0.5)
+        f1 = DriverFeatures(average_ear=0.30, mar=0.10, pitch=0.0, yaw=0.0, roll=0.0, face_detected=True, valid=True)
+        out1 = smoother.smooth(f1)
+        self.assertAlmostEqual(out1.average_ear, 0.30)
+
+        f2 = DriverFeatures(average_ear=0.20, mar=0.10, pitch=10.0, yaw=0.0, roll=0.0, face_detected=True, valid=True)
+        out2 = smoother.smooth(f2)
+        self.assertAlmostEqual(out2.average_ear, 0.25)
+        self.assertAlmostEqual(out2.pitch, 5.0)
+
+        # Face loss resets internal EMA state
+        missing = DriverFeatures(face_detected=False, valid=False)
+        out_missing = smoother.smooth(missing)
+        self.assertFalse(out_missing.face_detected)
+
+        f3 = DriverFeatures(average_ear=0.34, mar=0.12, pitch=2.0, yaw=0.0, roll=0.0, face_detected=True, valid=True)
+        out3 = smoother.smooth(f3)
+        self.assertAlmostEqual(out3.average_ear, 0.34)
+
+    def test_baseline_calibrator_compensates_camera_offset_and_adapts_ear(self) -> None:
+        """Verify BaselineCalibrator removes camera-angle pitch bias and adapts EAR threshold."""
+        cal = BaselineCalibrator(warmup_frames=6, max_pose_offset=15.0, ear_ratio=0.72)
+
+        # Feed 2 invalid/blink frames (should be ignored during warmup)
+        cal.update(DriverFeatures(average_ear=0.10, mar=0.10, pitch=-10.0, face_detected=True, valid=True))
+        cal.update(DriverFeatures(average_ear=0.26, mar=0.80, pitch=-10.0, face_detected=True, valid=True))
+        self.assertFalse(cal.calibrated)
+
+        # Feed 6 attentive frames with -10 deg webcam pitch bias and open EAR=0.26
+        for _ in range(6):
+            res = cal.update(
+                DriverFeatures(
+                    average_ear=0.26,
+                    mar=0.0,
+                    pitch=-10.0,
+                    yaw=4.0,
+                    roll=-2.0,
+                    face_detected=True,
+                    valid=True,
+                )
+            )
+
+        self.assertTrue(cal.calibrated)
+        self.assertAlmostEqual(cal.pitch_offset, -10.0)
+        self.assertAlmostEqual(res.pitch, 0.0)
+        self.assertAlmostEqual(res.yaw, 0.0)
+        self.assertAlmostEqual(res.roll, 0.0)
+        self.assertAlmostEqual(cal.recommended_ear_threshold(), round(0.26 * 0.72, 3))
 
 
 if __name__ == "__main__":

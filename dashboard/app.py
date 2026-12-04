@@ -51,7 +51,12 @@ from decision_engine.hybrid_classifier import HybridDecisionEngine
 from decision_engine.threshold_rules import TemporalRuleEngine
 from detection.face_detection import FaceDetectionResult, FaceDetector
 from detection.video_capture import VideoCamera
-from features.feature_extraction import DriverFeatures, FeatureExtractor
+from features.feature_extraction import (
+    BaselineCalibrator,
+    DriverFeatures,
+    FeatureExtractor,
+    FeatureSmoother,
+)
 from models.predict import StatePredictor
 from visualization.draw_utils import Visualizer
 
@@ -127,6 +132,7 @@ def get_default_sidebar_config(app_config: AppConfig = settings) -> Dict[str, An
         "distraction_consec_frames": int(app_config.thresholds.distraction_consec_frames),
         "ml_weight": float(app_config.models.hybrid_weight_ml),
         "rule_weight": float(app_config.models.hybrid_weight_rules),
+        "auto_calibrate": True,
     }
 
 
@@ -417,6 +423,14 @@ class DashboardPipeline:
         self.camera: Optional[VideoCamera] = None
         self.face_detector: Optional[FaceDetector] = None
         self.feature_extractor: FeatureExtractor = feature_extractor or FeatureExtractor()
+        self.feature_smoother: FeatureSmoother = FeatureSmoother(alpha_ear_mar=0.80, alpha_pose=0.45)
+        self.calibrator: BaselineCalibrator = BaselineCalibrator(warmup_frames=25)
+        self._applied_ear_calibration: bool = False
+        self._manual_ear_override: Optional[float] = (
+            float(config_overrides["ear_threshold"])
+            if config_overrides and "ear_threshold" in config_overrides
+            else None
+        )
 
         if hybrid_classifier is not None:
             self.hybrid_classifier = hybrid_classifier
@@ -521,6 +535,9 @@ class DashboardPipeline:
             return False
 
         self.hybrid_classifier.reset()
+        self.feature_smoother.reset()
+        self.calibrator.reset()
+        self._applied_ear_calibration = False
         return True
 
     def update_runtime_settings(self, config_overrides: Dict[str, Any]) -> None:
@@ -529,7 +546,12 @@ class DashboardPipeline:
         cfg = self._config
 
         # Rule thresholds
-        self.rule_engine.ear_threshold = float(cfg["ear_threshold"])
+        new_ear_th = float(cfg["ear_threshold"])
+        if abs(new_ear_th - float(settings.thresholds.ear_threshold)) > 1e-6:
+            self._manual_ear_override = new_ear_th
+            self.rule_engine.ear_threshold = new_ear_th
+        elif not self._applied_ear_calibration:
+            self.rule_engine.ear_threshold = new_ear_th
         self.rule_engine.ear_consec_frames = int(cfg["ear_consec_frames"])
         self.rule_engine.mar_threshold = float(cfg["mar_threshold"])
         self.rule_engine.mar_consec_frames = int(cfg["mar_consec_frames"])
@@ -593,11 +615,23 @@ class DashboardPipeline:
         detection: FaceDetectionResult = self.face_detector.detect_landmarks(frame)
 
         # 2. Extract physiological & head pose features strictly from unmirrored landmarks
-        features: DriverFeatures = self.feature_extractor.extract_features(
+        raw_features: DriverFeatures = self.feature_extractor.extract_features(
             detection.landmarks if detection.has_face else None,
             frame.shape,
             timestamp=time.time(),
         )
+        features = self.feature_smoother.smooth(raw_features)
+        if self._config.get("auto_calibrate", True):
+            features = self.calibrator.update(features)
+            if (
+                self.calibrator.calibrated
+                and not self._applied_ear_calibration
+                and self._manual_ear_override is None
+            ):
+                rec_ear = self.calibrator.recommended_ear_threshold()
+                if rec_ear is not None:
+                    self.rule_engine.ear_threshold = rec_ear
+                    self._applied_ear_calibration = True
 
         # 3. Classify driver state via HybridDecisionEngine
         current_state, clf_result = self.hybrid_classifier.decide(features)
@@ -651,6 +685,14 @@ class DashboardPipeline:
             annotated_frame_rgb=display_rgb,
         )
         return True, evaluation
+
+    def recalibrate(self) -> None:
+        """Reset baseline calibration and smoothing state for fresh neutral pose/EAR capture."""
+        self.feature_smoother.reset()
+        self.calibrator.reset()
+        self._applied_ear_calibration = False
+        if self._manual_ear_override is None:
+            self.rule_engine.ear_threshold = float(self._config.get("ear_threshold", settings.thresholds.ear_threshold))
 
     def save_current_screenshot(self) -> Optional[Path]:
         """Save the latest mirrored preview frame to disk if camera is available."""
@@ -910,6 +952,16 @@ def render_sidebar(
         disabled=not bool(store.get("is_running")),
     )
     reset_stats_clicked = col_reset.button("↺ Clear Stats", use_container_width=True)
+    recalibrate_clicked = st.sidebar.button(
+        "🎯 Recalibrate Neutral Pose & EAR",
+        use_container_width=True,
+        disabled=not bool(store.get("is_running")),
+    )
+    auto_calibrate = st.sidebar.checkbox(
+        "Auto-Calibrate Neutral Baseline",
+        value=defaults["auto_calibrate"],
+        help="Automatically compensates for webcam tilt and personal open-eye EAR during the first ~1s.",
+    )
 
     st.sidebar.divider()
     st.sidebar.subheader("📷 Camera & Preview")
@@ -1057,6 +1109,8 @@ def render_sidebar(
         "stop_clicked": bool(stop_clicked),
         "screenshot_clicked": bool(screenshot_clicked),
         "reset_stats_clicked": bool(reset_stats_clicked),
+        "recalibrate_clicked": bool(recalibrate_clicked),
+        "auto_calibrate": bool(auto_calibrate),
         "audio_status_slot": audio_status_slot,
         "model_meta": model_meta,
     }
@@ -1214,6 +1268,9 @@ def main() -> None:
 
     if sidebar_cfg["reset_stats_clicked"]:
         reset_session_metrics(store)
+
+    if sidebar_cfg.get("recalibrate_clicked"):
+        pipeline.recalibrate()
 
     if sidebar_cfg["screenshot_clicked"]:
         saved = pipeline.save_current_screenshot()

@@ -128,11 +128,11 @@ class HeadPoseConfig:
     # Coordinate system: X right (viewer right), Y down (image Y), Z forward (into screen)
     model_points_3d: Tuple[Tuple[float, float, float], ...] = (
         (0.0, 0.0, 0.0),          # Nose tip (1)
-        (0.0, 330.0, -65.0),      # Chin (199)
-        (-225.0, -170.0, -135.0), # Right eye outer corner (33, viewer left)
-        (225.0, -170.0, -135.0),  # Left eye outer corner (263, viewer right)
-        (-150.0, 150.0, -125.0),  # Right mouth corner (61, viewer left)
-        (150.0, 150.0, -125.0),   # Left mouth corner (291, viewer right)
+        (0.0, 300.0, 65.0),       # Chin (199)
+        (-225.0, -170.0, 135.0),  # Right eye outer corner (33, viewer left)
+        (225.0, -170.0, 135.0),   # Left eye outer corner (263, viewer right)
+        (-150.0, 150.0, 125.0),   # Right mouth corner (61, viewer left)
+        (150.0, 150.0, 125.0),    # Left mouth corner (291, viewer right)
     )
     focal_length_factor: float = 1.0  # Focal length estimate multiplier = factor * frame_width
 
@@ -140,18 +140,18 @@ class HeadPoseConfig:
 @dataclass(frozen=True)
 class ThresholdConfig:
     """Heuristic and temporal threshold parameters for rule-based engine."""
-    # Eye Aspect Ratio (EAR) - baseline calibration
-    ear_threshold: float = float(os.getenv("EAR_THRESHOLD", "0.25"))
-    ear_consec_frames: int = int(os.getenv("EAR_CONSEC_FRAMES", "20"))  # ~1.0-1.5 sec at 20fps
+    # Eye Aspect Ratio (EAR) - baseline calibration (tuned for MediaPipe Face Mesh)
+    ear_threshold: float = float(os.getenv("EAR_THRESHOLD", "0.21"))
+    ear_consec_frames: int = int(os.getenv("EAR_CONSEC_FRAMES", "20"))  # ~0.7-1.0 sec at 20-30fps
 
     # Mouth Aspect Ratio (MAR) - yawning calibration
     mar_threshold: float = float(os.getenv("MAR_THRESHOLD", "0.60"))
     mar_consec_frames: int = int(os.getenv("MAR_CONSEC_FRAMES", "15"))
 
     # Head Pose (Degrees) - deviation thresholds from forward center
-    head_pitch_threshold: float = float(os.getenv("HEAD_PITCH_THRESHOLD", "15.0"))  # Nodding down/up
-    head_yaw_threshold: float = float(os.getenv("HEAD_YAW_THRESHOLD", "20.0"))      # Looking left/right
-    head_roll_threshold: float = float(os.getenv("HEAD_ROLL_THRESHOLD", "20.0"))    # Tilting head
+    head_pitch_threshold: float = float(os.getenv("HEAD_PITCH_THRESHOLD", "20.0"))  # Nodding down/up
+    head_yaw_threshold: float = float(os.getenv("HEAD_YAW_THRESHOLD", "25.0"))      # Looking left/right
+    head_roll_threshold: float = float(os.getenv("HEAD_ROLL_THRESHOLD", "22.0"))    # Tilting head
     distraction_consec_frames: int = int(os.getenv("DISTRACTION_CONSEC_FRAMES", "25"))
 
 

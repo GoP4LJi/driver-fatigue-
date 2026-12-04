@@ -196,6 +196,38 @@ class TestHeadPoseEstimation(unittest.TestCase):
         custom_th = {"pitch": 10.0, "yaw": 10.0, "roll": 10.0}
         self.assertTrue(self.estimator.is_distracted(pitch=12.0, yaw=0.0, roll=0.0, thresholds=custom_th))
 
+    @unittest.skipIf(hp_module.cv2 is None, "OpenCV (cv2) is not installed.")
+    def test_realistic_3d_projection_no_180_roll_flip(self) -> None:
+        """Verify convex 3D face projections (including off-center) never flip Roll to +/-180 deg."""
+        cv2 = hp_module.cv2
+        cam_matrix, dist_coeffs = self.estimator.get_camera_matrix(self.frame_shape)
+
+        # Realistic convex 3D facial proportions (nose protrudes toward camera; Z > 0 deeper into screen)
+        convex_face = np.array([
+            [0.0, 0.0, 0.0],
+            [0.0, 300.0, 65.0],
+            [-225.0, -170.0, 135.0],
+            [225.0, -170.0, 135.0],
+            [-150.0, 150.0, 125.0],
+            [150.0, 150.0, 125.0],
+        ], dtype=np.float64)
+
+        # Off-center neutral face looking straight ahead
+        img_pts, _ = cv2.projectPoints(
+            convex_face,
+            np.zeros((3, 1), dtype=np.float64),
+            np.array([[-180.0], [-110.0], [2000.0]], dtype=np.float64),
+            cam_matrix,
+            dist_coeffs,
+        )
+        res = self.estimator.estimate_head_pose(img_pts.reshape(-1, 2), self.frame_shape)
+        self.assertTrue(res.valid)
+        self.assertGreater(float(res.tvec.ravel()[2]), 0.0)
+        self.assertLess(abs(res.pitch), 2.0)
+        self.assertLess(abs(res.yaw), 2.0)
+        self.assertLess(abs(res.roll), 2.0)
+        self.assertFalse(self.estimator.is_distracted(res.pitch, res.yaw, res.roll))
+
 
 if __name__ == "__main__":
     unittest.main()

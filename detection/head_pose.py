@@ -159,15 +159,64 @@ class HeadPoseEstimator:
         camera_matrix, dist_coeffs = self.get_camera_matrix(frame_shape)
 
         try:
+            # Initialize facing forward in front of camera (+Z into scene) to prevent
+            # iterative solvePnP from converging to behind-camera 180-degree reflections.
+            rvec_init = np.zeros((3, 1), dtype=np.float64)
+            tvec_init = np.array([[0.0], [0.0], [2000.0]], dtype=np.float64)
+
             success, rvec, tvec = cv2.solvePnP(
                 objectPoints=self.model_points_3d,
                 imagePoints=image_points,
                 cameraMatrix=camera_matrix,
                 distCoeffs=dist_coeffs,
+                rvec=rvec_init,
+                tvec=tvec_init,
+                useExtrinsicGuess=True,
                 flags=cv2.SOLVEPNP_ITERATIVE,
             )
 
-            if not success or rvec is None or tvec is None:
+            def _is_cheiral(rv: Any, tv: Any) -> bool:
+                if not isinstance(tv, np.ndarray) or tv.size < 3:
+                    return True
+                if float(tv.ravel()[2]) <= 0.0:
+                    return False
+                rm_check, _ = cv2.Rodrigues(rv)
+                if isinstance(rm_check, np.ndarray) and rm_check.shape == (3, 3):
+                    return float(rm_check[2, 2]) > 0.0
+                return True
+
+            # Fallback to global PnP solvers if iterative guess landed behind camera
+            if not success or rvec is None or tvec is None or not _is_cheiral(rvec, tvec):
+                for flag_name in ("SOLVEPNP_SQPNP", "SOLVEPNP_EPNP"):
+                    flag = getattr(cv2, flag_name, None)
+                    if flag is None:
+                        continue
+                    alt_ok, alt_rvec, alt_tvec = cv2.solvePnP(
+                        objectPoints=self.model_points_3d,
+                        imagePoints=image_points,
+                        cameraMatrix=camera_matrix,
+                        distCoeffs=dist_coeffs,
+                        flags=flag,
+                    )
+                    if alt_ok and alt_rvec is not None and alt_tvec is not None and _is_cheiral(alt_rvec, alt_tvec):
+                        # Refine with iterative Levenberg-Marquardt from valid global estimate
+                        ref_ok, ref_rvec, ref_tvec = cv2.solvePnP(
+                            objectPoints=self.model_points_3d,
+                            imagePoints=image_points,
+                            cameraMatrix=camera_matrix,
+                            distCoeffs=dist_coeffs,
+                            rvec=alt_rvec,
+                            tvec=alt_tvec,
+                            useExtrinsicGuess=True,
+                            flags=cv2.SOLVEPNP_ITERATIVE,
+                        )
+                        if ref_ok and ref_rvec is not None and ref_tvec is not None and _is_cheiral(ref_rvec, ref_tvec):
+                            success, rvec, tvec = ref_ok, ref_rvec, ref_tvec
+                        else:
+                            success, rvec, tvec = alt_ok, alt_rvec, alt_tvec
+                        break
+
+            if not success or rvec is None or tvec is None or not _is_cheiral(rvec, tvec):
                 return HeadPoseResult(pitch=0.0, yaw=0.0, roll=0.0, valid=False)
 
             # Convert rotation vector to 3x3 rotation matrix
@@ -176,12 +225,12 @@ class HeadPoseEstimator:
             # Decompose 3x3 rotation matrix into Euler angles (in degrees)
             angles, _, _, _, _, _ = cv2.RQDecomp3x3(rmat)
 
-            # Align angle signs with driver monitoring convention:
+            # Align angle signs with driver monitoring convention (+Z into screen):
             # - Pitch: Positive = nodding down, Negative = looking up
-            # - Yaw: Positive = turning right, Negative = turning left (driver perspective)
+            # - Yaw: Positive = turning right (driver perspective), Negative = turning left
             # - Roll: Positive = tilting clockwise, Negative = tilting counter-clockwise
-            pitch = float(-angles[0])
-            yaw = float(-angles[1])
+            pitch = float(angles[0])
+            yaw = float(angles[1])
             roll = float(angles[2])
 
             # Clamp angles to [-180.0, 180.0]

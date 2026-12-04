@@ -213,10 +213,10 @@ class Visualizer:
         if frame is None or cv2 is None or features is None:
             return frame
 
-        # Semi-transparent telemetry HUD card on top-left of mirrored display frame
+        # Semi-transparent telemetry HUD card below top status banner (y=43..75)
         overlay = frame.copy()
         has_clf = classification_result is not None
-        box_x, box_y = 10, 50
+        box_x, box_y = 10, 82
         box_w = 340
         box_h = 130 if has_clf else 85
 

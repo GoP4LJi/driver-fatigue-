@@ -25,7 +25,12 @@ from config.settings import AppConfig, DriverState, settings
 from decision_engine.hybrid_classifier import HybridDecisionEngine
 from detection.face_detection import FaceDetector
 from detection.video_capture import VideoCamera
-from features.feature_extraction import DriverFeatures, FeatureExtractor
+from features.feature_extraction import (
+    BaselineCalibrator,
+    DriverFeatures,
+    FeatureExtractor,
+    FeatureSmoother,
+)
 from models.predict import StatePredictor
 from visualization.draw_utils import Visualizer
 
@@ -84,6 +89,9 @@ class DriverMonitoringApp:
         )
 
         self.feature_extractor = FeatureExtractor()
+        self.feature_smoother = FeatureSmoother(alpha_ear_mar=0.80, alpha_pose=0.45)
+        self.calibrator = BaselineCalibrator(warmup_frames=25)
+        self._applied_ear_calibration = False
 
         # Phase 4 Hybrid Decision Engine setup
         predictor = StatePredictor(model_path=model_path or self.config.models.model_path)
@@ -118,7 +126,7 @@ class DriverMonitoringApp:
         ml_status = "LOADED" if self.hybrid_classifier.ml_predictor.is_loaded() else "OFFLINE (Rule Fallback)"
         print(f"ML Classifier : {self.hybrid_classifier.ml_predictor.model_path.name} [{ml_status}]")
         print(f"Fusion Weights: Rules={self.hybrid_classifier.rule_weight:.2f}, ML={self.hybrid_classifier.ml_weight:.2f}")
-        print("Keyboard Controls: 's': Screenshot | 'm': Mute/Unmute Audio | 'q' or ESC: Quit")
+        print("Keyboard Controls: 's': Screenshot | 'c': Recalibrate | 'm': Mute/Unmute Audio | 'q' or ESC: Quit")
         print("=================================================================")
 
         if cv2 is None:
@@ -212,11 +220,24 @@ class DriverMonitoringApp:
                     result = detector.detect_landmarks(frame)
 
                     # 2. Pipeline Step: Mathematical feature extraction on unmirrored sensor landmarks
-                    features: DriverFeatures = self.feature_extractor.extract_features(
+                    raw_features: DriverFeatures = self.feature_extractor.extract_features(
                         result.landmarks if result.has_face else None,
                         frame.shape,
                         timestamp=time.time(),
                     )
+                    smoothed_features = self.feature_smoother.smooth(raw_features)
+                    features = self.calibrator.update(smoothed_features)
+                    if self.calibrator.calibrated and not self._applied_ear_calibration:
+                        rec_ear = self.calibrator.recommended_ear_threshold()
+                        if rec_ear is not None:
+                            self.hybrid_classifier.rule_engine.ear_threshold = rec_ear
+                            self._applied_ear_calibration = True
+                            print(
+                                f"✓ Baseline calibrated: EAR_th={rec_ear:.3f}, "
+                                f"PoseOffset=(P:{self.calibrator.pitch_offset:+.1f}*, "
+                                f"Y:{self.calibrator.yaw_offset:+.1f}*, "
+                                f"R:{self.calibrator.roll_offset:+.1f}*)"
+                            )
 
                     # 3. Pipeline Step: Phase 4 Hybrid classification (Rules + ML + Temporal smoothing)
                     current_state, clf_result = self.hybrid_classifier.decide(features)
@@ -263,7 +284,7 @@ class DriverMonitoringApp:
                     cv2.rectangle(display_frame, (0, 0), (actual_w, 42), (25, 25, 25), -1)
                     hud_text = (
                         f"FPS: {measured_fps:.1f} | {actual_w}x{actual_h} | "
-                        f"{status_text} | 's': Snap | 'm': Mute | 'q': Quit"
+                        f"{status_text} | 's': Snap | 'c': Cal | 'm': Mute | 'q': Quit"
                     )
                     cv2.putText(
                         display_frame,
@@ -310,6 +331,14 @@ class DriverMonitoringApp:
                     elif key in (ord("m"), ord("M")):  # 'm' for audio mute/unmute
                         audio_on = self.alert_manager.toggle_mute()
                         print(f"✓ Audio alerts {'UNMUTED (ON)' if audio_on else 'MUTED'}.")
+                    elif key in (ord("c"), ord("C")):  # 'c' to recalibrate neutral pose & EAR baseline
+                        self.calibrator.reset()
+                        self.feature_smoother.reset()
+                        self._applied_ear_calibration = False
+                        self.hybrid_classifier.rule_engine.ear_threshold = self.config.thresholds.ear_threshold
+                        screenshot_notification = "RECALIBRATING BASELINE..."
+                        notification_timestamp = time.time()
+                        print("↺ Recalibrating neutral head pose & EAR baseline...")
                     elif key in (ord("s"), ord("S")):  # 's' for screenshot
                         saved_path = cam.save_screenshot(display_frame)
                         if saved_path:

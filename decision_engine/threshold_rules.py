@@ -89,6 +89,7 @@ class TemporalRuleEngine:
             # Decay physiological counters when face is lost (missing face != eyes closed)
             self.closed_eyes_counter = max(0, self.closed_eyes_counter - 1)
             self.yawn_counter = max(0, self.yawn_counter - 1)
+            self.distraction_counter = max(0, self.distraction_counter - 1)
 
             # If face is missing for extended duration, treat as distraction (driver looked away completely)
             if self.missing_face_counter >= self.distraction_consec_frames:
@@ -174,9 +175,22 @@ class TemporalRuleEngine:
             confidence = min(1.0, 0.70 + 0.30 * (self.distraction_counter / (self.distraction_consec_frames * 2)))
 
         else:
-            # Check proximity to thresholds for confidence estimation when ALERT
-            ear_margin = max(0.0, ear_val - self.ear_threshold)
-            confidence = min(1.0, max(0.60, 0.60 + ear_margin))
+            # Estimate ALERT confidence from eye, mouth, and head-pose safety margins
+            ear_span = max(0.06, self.ear_threshold * 0.35)
+            ear_score = min(1.0, max(0.0, (ear_val - self.ear_threshold) / ear_span))
+
+            mar_span = max(0.15, self.mar_threshold * 0.35)
+            mar_score = min(1.0, max(0.0, (self.mar_threshold - features.mar) / mar_span))
+
+            pose_ratio = max(
+                abs(features.pitch) / max(1e-6, self.head_pitch_threshold),
+                abs(features.yaw) / max(1e-6, self.head_yaw_threshold),
+                abs(features.roll) / max(1e-6, self.head_roll_threshold),
+            )
+            pose_score = min(1.0, max(0.0, 1.0 - max(0.0, pose_ratio - 0.4) / 0.6))
+
+            alert_margin = min(ear_score, mar_score, pose_score)
+            confidence = 0.65 + 0.35 * alert_margin
 
         # 6. Temporal Recovery Smoothing (avoid rapid toggling back to ALERT)
         if raw_state != DriverState.ALERT:

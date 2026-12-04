@@ -160,6 +160,18 @@ class TestMouthDetection(unittest.TestCase):
         mar = self.detector.calculate_mar(pts_6)
         self.assertAlmostEqual(mar, 0.40, places=4)
 
+    def test_closed_mouth_zero_mar_is_valid(self) -> None:
+        """Verify tightly closed lips (MAR == 0.0) remain valid=True when mouth corners are valid."""
+        landmarks = create_mock_mouth_landmarks("closed")
+        # Force top and bottom inner lip landmarks to coincide (MAR == 0.0)
+        landmarks[13].y = 0.65
+        landmarks[14].y = 0.65
+
+        res = self.detector.detect_mouth(landmarks, (480, 640))
+        self.assertTrue(res.valid)
+        self.assertEqual(res.mar, 0.0)
+        self.assertFalse(self.detector.is_yawning(res.mar))
+
 
 if __name__ == "__main__":
     unittest.main()
