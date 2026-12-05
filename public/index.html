@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark light">
+  <title>Driver Fatigue &amp; Distraction Detection — Web Monitor</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-brand">
+      <div class="brand-title-row">
+        <span class="brand-icon" aria-hidden="true">🚗</span>
+        <h1>Real-Time Driver Fatigue &amp; Distraction Detection</h1>
+      </div>
+      <p class="brand-subtitle">Browser Vision + Vercel FastAPI Hybrid Decision Engine</p>
+    </div>
+
+    <div class="header-status-group">
+      <span id="badge-api" class="status-badge status-neutral" aria-live="polite">API: Checking…</span>
+      <span id="badge-mode" class="status-badge status-neutral">Mode: —</span>
+      <span id="badge-cam" class="status-badge status-neutral">Camera: Idle</span>
+      <span id="badge-audio" class="status-badge status-ok">Audio: On</span>
+      <time id="header-clock" class="header-clock" aria-label="Current local time">--:--:--</time>
+    </div>
+  </header>
+
+  <nav class="app-nav" aria-label="Dashboard sections">
+    <div class="nav-tabs" role="tablist" aria-label="Dashboard Views">
+      <button type="button" class="nav-tab is-active" role="tab" aria-selected="true" aria-controls="panel-live" id="tab-live" data-tab="live">Live Monitor</button>
+      <button type="button" class="nav-tab" role="tab" aria-selected="false" aria-controls="panel-analytics" id="tab-analytics" data-tab="analytics">Analytics</button>
+      <button type="button" class="nav-tab" role="tab" aria-selected="false" aria-controls="panel-history" id="tab-history" data-tab="history">Alert History</button>
+      <button type="button" class="nav-tab" role="tab" aria-selected="false" aria-controls="panel-settings" id="tab-settings" data-tab="settings">Settings &amp; System</button>
+    </div>
+
+    <div class="nav-actions">
+      <button type="button" id="btn-start-cam" class="btn btn-primary">▶ Start Webcam</button>
+      <button type="button" id="btn-stop-cam" class="btn btn-secondary" disabled>⏹ Stop</button>
+      <button type="button" id="btn-demo-toggle" class="btn btn-outline">🧪 Demo Simulation</button>
+    </div>
+  </nav>
+
+  <main class="app-main">
+    <div id="global-alert-banner" class="alert-banner" role="alert" aria-live="assertive" hidden>
+      <span id="global-alert-text"></span>
+    </div>
+
+    <!-- Panel 1: Live Monitor -->
+    <section id="panel-live" class="tab-panel is-active" role="tabpanel" aria-labelledby="tab-live">
+      <div class="live-grid">
+        <article class="card video-card">
+          <div class="card-header">
+            <h2>Live Browser Camera Stream (Mirrored)</h2>
+            <div class="video-controls-inline">
+              <label class="toggle-label" for="chk-landmarks">
+                <input type="checkbox" id="chk-landmarks" checked>
+                <span>Landmarks</span>
+              </label>
+              <button type="button" id="btn-screenshot" class="btn btn-small btn-outline" disabled>📸 Screenshot</button>
+            </div>
+          </div>
+
+          <div class="video-stage">
+            <video id="webcam-video" playsinline muted hidden></video>
+            <canvas id="overlay-canvas" width="640" height="480" aria-label="Mirrored driver camera preview with landmark overlay"></canvas>
+            <div id="video-placeholder" class="video-placeholder">
+              <p class="placeholder-title">Browser Webcam Inactive</p>
+              <p class="placeholder-hint">Click <strong>Start Webcam</strong> to run MediaPipe Face Landmarker locally in your browser and stream coordinates to FastAPI, or click <strong>Demo Simulation</strong> to test without a camera.</p>
+            </div>
+            <div id="no-face-pill" class="no-face-pill" hidden>⚠ ALIGN FACE WITH CAMERA</div>
+          </div>
+
+          <div id="demo-bar" class="demo-bar" hidden>
+            <span class="demo-label">Simulation Scenario:</span>
+            <button type="button" class="btn btn-small btn-outline is-selected" data-scenario="alert">Normal (ALERT)</button>
+            <button type="button" class="btn btn-small btn-outline" data-scenario="drowsy_eyes">Eye Closure (DROWSY)</button>
+            <button type="button" class="btn btn-small btn-outline" data-scenario="drowsy_yawn">Yawning (DROWSY)</button>
+            <button type="button" class="btn btn-small btn-outline" data-scenario="distracted">Look Away (DISTRACTED)</button>
+          </div>
+        </article>
+
+        <aside class="sidebar-stack">
+          <article id="driver-state-card" class="card state-card state-alert" aria-live="polite">
+            <div class="state-card-label">CURRENT DRIVER STATE</div>
+            <div id="state-value" class="state-value">ALERT</div>
+            <div id="state-reason" class="state-reason">Ready for monitoring.</div>
+            <dl class="state-meta">
+              <div>
+                <dt>Confidence</dt>
+                <dd id="state-confidence">—</dd>
+              </div>
+              <div>
+                <dt>Arbitration</dt>
+                <dd id="state-arbitration">Rule Fallback</dd>
+              </div>
+              <div>
+                <dt>State Dwell</dt>
+                <dd id="state-dwell">00:00</dd>
+              </div>
+              <div>
+                <dt>Face Status</dt>
+                <dd id="state-face">—</dd>
+              </div>
+            </dl>
+          </article>
+
+          <article class="card controls-card">
+            <h2>Safety Controls</h2>
+            <div class="control-row">
+              <label class="toggle-label" for="chk-audio-mute">
+                <input type="checkbox" id="chk-audio-mute">
+                <span>Mute Browser Audio Alerts</span>
+              </label>
+              <button type="button" id="btn-test-audio" class="btn btn-small btn-outline">🔊 Test Chime</button>
+            </div>
+            <div class="control-row">
+              <span>Calibration: <strong id="calibration-status">Not calibrated</strong></span>
+              <button type="button" id="btn-reset-session" class="btn btn-small btn-outline">↺ Reset Session</button>
+            </div>
+            <div class="counter-pills">
+              <span>Eye Frames: <strong id="cnt-eye">0</strong></span>
+              <span>Yawn Frames: <strong id="cnt-yawn">0</strong></span>
+              <span>Distract Frames: <strong id="cnt-distract">0</strong></span>
+            </div>
+          </article>
+        </aside>
+      </div>
+
+      <section class="metrics-strip" aria-label="Live physiological metrics">
+        <div class="metric-tile">
+          <span class="metric-label">Average EAR</span>
+          <strong id="metric-ear" class="metric-value">0.000</strong>
+        </div>
+        <div class="metric-tile">
+          <span class="metric-label">MAR</span>
+          <strong id="metric-mar" class="metric-value">0.000</strong>
+        </div>
+        <div class="metric-tile">
+          <span class="metric-label">Pitch</span>
+          <strong id="metric-pitch" class="metric-value">0.0°</strong>
+        </div>
+        <div class="metric-tile">
+          <span class="metric-label">Yaw</span>
+          <strong id="metric-yaw" class="metric-value">0.0°</strong>
+        </div>
+        <div class="metric-tile">
+          <span class="metric-label">Roll</span>
+          <strong id="metric-roll" class="metric-value">0.0°</strong>
+        </div>
+        <div class="metric-tile">
+          <span class="metric-label">Client FPS</span>
+          <strong id="metric-fps" class="metric-value">0.0</strong>
+        </div>
+      </section>
+    </section>
+
+    <!-- Panel 2: Analytics -->
+    <section id="panel-analytics" class="tab-panel" role="tabpanel" aria-labelledby="tab-analytics" hidden>
+      <div class="stats-grid">
+        <div class="metric-tile">
+          <span class="metric-label">Session Duration</span>
+          <strong id="stat-duration" class="metric-value">00:00</strong>
+        </div>
+        <div class="metric-tile">
+          <span class="metric-label">ALERT Time</span>
+          <strong id="stat-alert-time" class="metric-value">00:00</strong>
+        </div>
+        <div class="metric-tile">
+          <span class="metric-label">DROWSY Time</span>
+          <strong id="stat-drowsy-time" class="metric-value">00:00</strong>
+        </div>
+        <div class="metric-tile">
+          <span class="metric-label">DISTRACTED Time</span>
+          <strong id="stat-distracted-time" class="metric-value">00:00</strong>
+        </div>
+        <div class="metric-tile">
+          <span class="metric-label">Total Alerts</span>
+          <strong id="stat-total-alerts" class="metric-value">0</strong>
+        </div>
+        <div class="metric-tile">
+          <span class="metric-label">Face Detection Rate</span>
+          <strong id="stat-detection-rate" class="metric-value">0%</strong>
+        </div>
+      </div>
+
+      <div class="charts-grid">
+        <article class="card chart-card">
+          <div class="card-header">
+            <h2>EAR &amp; MAR Time Series</h2>
+            <span class="chart-legend"><span class="dot dot-green"></span>EAR &nbsp;<span class="dot dot-orange"></span>MAR</span>
+          </div>
+          <svg id="chart-ear-mar" class="telemetry-svg" viewBox="0 0 600 200" role="img" aria-label="EAR and MAR over time chart"></svg>
+        </article>
+
+        <article class="card chart-card">
+          <div class="card-header">
+            <h2>Head Pose Angles (Pitch / Yaw / Roll)</h2>
+            <span class="chart-legend"><span class="dot dot-blue"></span>Pitch &nbsp;<span class="dot dot-pink"></span>Yaw &nbsp;<span class="dot dot-purple"></span>Roll</span>
+          </div>
+          <svg id="chart-pose" class="telemetry-svg" viewBox="0 0 600 200" role="img" aria-label="Head pose pitch yaw and roll over time chart"></svg>
+        </article>
+      </div>
+    </section>
+
+    <!-- Panel 3: Alert History -->
+    <section id="panel-history" class="tab-panel" role="tabpanel" aria-labelledby="tab-history" hidden>
+      <article class="card">
+        <div class="card-header">
+          <h2>Session Alert &amp; Transition Log</h2>
+          <div class="video-controls-inline">
+            <button type="button" id="btn-export-csv" class="btn btn-small btn-primary">⬇ Export CSV</button>
+            <button type="button" id="btn-clear-history" class="btn btn-small btn-outline">Clear</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Time</th>
+                <th scope="col">State</th>
+                <th scope="col">EAR</th>
+                <th scope="col">MAR</th>
+                <th scope="col">Pitch</th>
+                <th scope="col">Yaw</th>
+                <th scope="col">Trigger</th>
+              </tr>
+            </thead>
+            <tbody id="alert-table-body">
+              <tr><td colspan="7" class="empty-cell">No alerts recorded in this session yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <!-- Panel 4: Settings & System -->
+    <section id="panel-settings" class="tab-panel" role="tabpanel" aria-labelledby="tab-settings" hidden>
+      <div class="settings-grid">
+        <article class="card">
+          <h2>Detection Threshold Overrides</h2>
+          <form id="settings-form" class="settings-form">
+            <div class="field-row">
+              <label for="inp-ear-th">EAR Threshold: <output id="out-ear-th">0.21</output></label>
+              <input type="range" id="inp-ear-th" min="0.12" max="0.35" step="0.01" value="0.21">
+            </div>
+            <div class="field-row">
+              <label for="inp-mar-th">MAR Threshold: <output id="out-mar-th">0.60</output></label>
+              <input type="range" id="inp-mar-th" min="0.35" max="0.90" step="0.01" value="0.60">
+            </div>
+            <div class="field-row">
+              <label for="inp-pitch-th">Head Pitch Threshold (°): <output id="out-pitch-th">20</output></label>
+              <input type="range" id="inp-pitch-th" min="10" max="45" step="1" value="20">
+            </div>
+            <div class="field-row">
+              <label for="inp-yaw-th">Head Yaw Threshold (°): <output id="out-yaw-th">25</output></label>
+              <input type="range" id="inp-yaw-th" min="10" max="45" step="1" value="25">
+            </div>
+            <div class="field-row">
+              <label for="inp-roll-th">Head Roll Threshold (°): <output id="out-roll-th">22</output></label>
+              <input type="range" id="inp-roll-th" min="10" max="45" step="1" value="22">
+            </div>
+            <div class="field-row">
+              <label for="inp-consec-eye">Consecutive Eye Frames (Drowsy): <output id="out-consec-eye">10</output></label>
+              <input type="range" id="inp-consec-eye" min="3" max="30" step="1" value="10">
+            </div>
+            <div class="field-row">
+              <label for="inp-consec-dist">Consecutive Pose Frames (Distracted): <output id="out-consec-dist">12</output></label>
+              <input type="range" id="inp-consec-dist" min="3" max="40" step="1" value="12">
+            </div>
+            <button type="button" id="btn-reset-defaults" class="btn btn-outline">Restore Defaults</button>
+          </form>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <h2>Vercel FastAPI Backend Health</h2>
+            <button type="button" id="btn-refresh-health" class="btn btn-small btn-outline">Refresh</button>
+          </div>
+          <pre id="health-json" class="code-box" role="region" aria-label="API health output" tabindex="0">Loading /api/health...</pre>
+          <h3>Local Interfaces (Preserved)</h3>
+          <ul class="info-list">
+            <li>Desktop OpenCV App: <code>python main.py</code></li>
+            <li>Local Streamlit Dashboard: <code>streamlit run dashboard/app.py</code></li>
+            <li>Local FastAPI + Web UI: <code>uvicorn api.index:app --reload</code></li>
+          </ul>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <span>Real-Time Driver Fatigue &amp; Distraction Detection System</span>
+    <span>FastAPI Entrypoint: <code>api/index.py</code> · Rule-Only Fallback Ready</span>
+  </footer>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+# Exclude local dev/desktop/training artifacts from Vercel uploads
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+screenshots/
+d_fatigue reports/
+dataset/
+alerts/sounds/
+docs/
+scripts/
+tests/
+models/saved_models/*.task
+.DS_Store

@@ -8,9 +8,17 @@ from pathlib import Path
 import sys
 from typing import Any, Dict, List, Optional, Tuple
 
-import joblib
+try:
+    import joblib
+except ImportError:
+    joblib = None
+
 import numpy as np
-import pandas as pd
+
+try:
+    import pandas as pd
+except ImportError:
+    pd = None
 
 # Ensure project root is accessible
 project_root = Path(__file__).resolve().parent.parent
@@ -67,6 +75,12 @@ class StatePredictor:
                 f"Run 'python models/train_model.py' to generate the model artifact."
             )
 
+        if joblib is None:
+            raise ImportError(
+                "joblib is required to load serialized ML models. "
+                "Install it with 'pip install joblib'."
+            )
+
         loaded_obj = joblib.load(target_path)
         if isinstance(loaded_obj, dict) and "model" in loaded_obj:
             self._model = loaded_obj["model"]
@@ -111,7 +125,7 @@ class StatePredictor:
         try:
             # Build ordered feature input matching training schema
             feature_row = features.to_array(self.feature_columns)
-            if hasattr(self._model, "feature_names_in_"):
+            if pd is not None and hasattr(self._model, "feature_names_in_"):
                 model_input = pd.DataFrame([feature_row], columns=self.feature_columns)
             else:
                 model_input = feature_row.reshape(1, -1)

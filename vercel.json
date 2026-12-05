@@ -1,0 +1,14 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": "/api/index.py"
+    }
+  ],
+  "functions": {
+    "api/index.py": {
+      "excludeFiles": "{tests/**,screenshots/**,d_fatigue reports/**,dataset/**,alerts/sounds/**,docs/**,scripts/**,dashboard/**,models/saved_models/*.task,.venv/**}"
+    }
+  }
+}

@@ -17,11 +17,28 @@ joblib>=1.3.0
 # Audio alerts
 pygame-ce>=2.5.0
 
+<<<<<<< HEAD
 # Streamlit Dashboard
 streamlit>=1.28.0
 
 # Environment
+=======
+# Frontend Dashboard (Local Streamlit)
+streamlit>=1.28.0
+
+# Vercel / Web API Backend (note: Vercel installs lightweight runtime deps from pyproject.toml)
+fastapi>=0.115.0,<0.136.0
+uvicorn>=0.30.0
+pydantic>=2.0.0
+
+# Environment & Configuration Management
+>>>>>>> 8b37c74 (feat: add Vercel deployment and improve detection)
 python-dotenv>=1.0.0
 
 # Testing
 pytest>=7.4.0
+<<<<<<< HEAD
+=======
+httpx>=0.27.0
+
+>>>>>>> 8b37c74 (feat: add Vercel deployment and improve detection)
